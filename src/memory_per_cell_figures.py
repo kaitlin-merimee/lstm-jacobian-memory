@@ -18,6 +18,8 @@ from pathlib import Path
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from jtalk_core import ROOT
 ap = argparse.ArgumentParser(); ap.add_argument("--panels", type=int, nargs="*", default=[1, 2]); ap.add_argument("--start", default="12-01")
+ap.add_argument("--seeds", type=int, nargs="*", default=None, help="only these model versions (e.g. 1 while the others are still running)")
+ap.add_argument("--min-snow", type=float, default=None, help="only basins whose freezing-day precipitation share is above this (whole_model_memory table), e.g. 0.4")
 ap.add_argument("--basin", default="06623800"); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--unit", type=int, default=77); ap.add_argument("--full", action="store_true", help="panel 3: also show the 1 October and 1 May starts and every run as a thin line"); ap.add_argument("--toy", action="store_true"); a = ap.parse_args()
 D = (ROOT if not a.toy else Path("toyroot")) / "analysis/cell_memory"
 plt.rcParams.update({"font.size": 15, "axes.spines.top": False, "axes.spines.right": False})
@@ -61,7 +63,13 @@ if 2 in a.panels:
 
 if 3 in a.panels:
     E = pd.read_csv(D / "nb32_read1_end_dates.csv", dtype={"basin": str}); WIN = ORDER[:8] if a.full else ORDER[1:7]; x = np.arange(len(WIN))   # 1 Oct is half censored, 1 May is after melt begins
-    E = E[E.start.isin(WIN)]; start_dowy = [(pd.Timestamp(f"{2000 if int(s_[:2]) >= 10 else 2001}-{s_}") - pd.Timestamp("2000-10-01")).days for s_ in WIN]
+    E = E[E.start.isin(WIN)]
+    if a.seeds: E = E[E.seed.isin(a.seeds)]
+    SNOWSUF = ""
+    if a.min_snow is not None:
+        t23 = pd.read_csv(ROOT / "analysis/all_basins_memory/nb23_all_basins_memory.csv", dtype={"basin": str}); t23["basin"] = t23.basin.str.zfill(8)
+        keep = set(t23.loc[t23.cold_precip_share > a.min_snow, "basin"]); E = E[E.basin.str.zfill(8).isin(keep)]; SNOWSUF = f"_snow{int(round(a.min_snow * 100))}"
+        print(f"basins with freezing-day precipitation share above {a.min_snow:.0%}: {E.basin.nunique()}"); start_dowy = [(pd.Timestamp(f"{2000 if int(s_[:2]) >= 10 else 2001}-{s_}") - pd.Timestamp("2000-10-01")).days for s_ in WIN]
     fig, ax = plt.subplots(figsize=(10.5, 5.8))
     fm = D / "nb32_melt_centre_dates.csv"
     if fm.exists():
@@ -69,15 +77,17 @@ if 3 in a.panels:
         ax.axhspan(Mc.quantile(.25), Mc.quantile(.75), color="#bbbbbb", alpha=.5, lw=0, label="observed centre of melt-season flow (middle half)")
     run = E.groupby(["basin", "seed", "start"]).end_dowy.median().unstack("start").reindex(columns=WIN); med = run.median()
     if a.full:
-        for _, m in run.iterrows(): ax.plot(x, m, color=BLUE, lw=1, alpha=.3)
+        al = .3 if len(run) <= 20 else max(.04, 6 / len(run))                      # many runs: fainter lines, plus the middle-half band
+        for _, m in run.iterrows(): ax.plot(x, m, color=BLUE, lw=1, alpha=al)
+        if len(run) > 20: ax.fill_between(x, run.quantile(.25), run.quantile(.75), color=BLUE, alpha=.18, lw=0, label="middle half of runs")
     else: ax.fill_between(x, run.quantile(.25), run.quantile(.75), color=BLUE, alpha=.2, lw=0, label="middle half of runs")
     ax.plot(x, med, color=BLUE, lw=3, marker="o", ms=9, label="day the store has forgotten the nudge (37% left)")
     ax.plot(x, start_dowy, color="k", lw=1.5, ls=":", marker="o", ms=5, label="day of the nudge")
     for j in range(len(WIN)): ax.annotate("", (x[j], med.values[j]), (x[j], start_dowy[j]), arrowprops=dict(arrowstyle="-", color=BLUE, lw=.8, alpha=.5))
     mt = [0, 31, 61, 92, 123, 151, 182, 212, 243, 273, 304, 335]; ax.set_yticks(mt, MON); ax.set_ylim(0, 400 if a.full else 365)
     ax.set_xticks(x, [f"1 {MON[ORDER.index(s_)]}" for s_ in WIN]); ax.set_xlabel("day the state is nudged along the direction flow reads most"); ax.set_ylabel("date")
-    n = E.groupby(["basin", "seed"]).ngroups; ax.set_title(f"Thick line: median of {n} runs ({E.basin.nunique()} snow basins x {E.seed.nunique()} model versions)" + ("; thin lines: each run" if a.full else ""), fontsize=12, loc="left")
-    ax.legend(frameon=False, loc="upper left", fontsize=12); fig.tight_layout(); fig.savefig(D / ("nb32_memory_end_date_full.png" if a.full else "nb32_memory_end_date.png"), dpi=220); print("wrote", D / ("nb32_memory_end_date_full.png" if a.full else "nb32_memory_end_date.png"))
+    n = E.groupby(["basin", "seed"]).ngroups; ax.set_title(f"Thick line: median of {n} runs ({E.basin.nunique()} snow basins{'' if a.min_snow is None else f' with over {a.min_snow:.0%} of precipitation on freezing days'} x {E.seed.nunique()} model versions)" + ("; thin lines: each run" if a.full else ""), fontsize=12, loc="left")
+    ax.legend(frameon=False, loc="upper left", fontsize=12); fig.tight_layout(); fout = D / (("nb32_memory_end_date_full" if a.full else "nb32_memory_end_date") + SNOWSUF + ".png"); fig.savefig(fout, dpi=220); print("wrote", fout)
 
 if 4 in a.panels:
     E = pd.read_csv(D / "nb32_read1_end_dates.csv", dtype={"basin": str}); WIN = ORDER[1:7]; x = np.arange(len(WIN))

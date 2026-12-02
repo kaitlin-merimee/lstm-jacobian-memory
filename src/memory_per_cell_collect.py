@@ -8,7 +8,12 @@ from scipy.stats import spearmanr
 from jtalk_core import ROOT
 ap = argparse.ArgumentParser(); ap.add_argument("--toy", action="store_true"); a = ap.parse_args()
 D = (ROOT if not a.toy else Path("toyroot")) / "analysis/cell_memory"; pd.set_option("display.width", 220)
-A = pd.concat([pd.read_csv(f, dtype={"basin": str}) for f in sorted(D.glob("nb32_memory_*_seed?.csv"))], ignore_index=True)
+A = pd.concat([pd.read_csv(f, dtype={"basin": str, "start": str}).assign(file=f.name) for f in sorted(D.glob("nb32_memory_*_seed?.csv"))], ignore_index=True)
+bad = A.start.isna() | A.wy.isna()
+if bad.any():                                                                          # rows without a start day or year: report the files, then drop them
+    print(f"dropping {bad.sum()} rows with no start day or water year, from: " + ", ".join(sorted(A.loc[bad, "file"].unique())[:10]))
+    A = A[~bad].copy()
+A["wy"] = A.wy.astype(int)
 A["kind2"] = np.where(A.kind == "read", A.item, A.kind); A.to_csv(D / "nb32_all_runs.csv", index=False)
 ORDER = ["10-01", "11-01", "12-01", "01-01", "02-01", "03-01", "04-01", "05-01", "06-01", "07-01", "08-01", "09-01"]
 run = A.groupby(["basin", "seed", "start", "kind2"]).agg(memory_d=("memory_d", "median"), flow_abs_mm=("flow_abs_mm", "median"), gate_tau_d=("gate_tau_d", "median")).reset_index()

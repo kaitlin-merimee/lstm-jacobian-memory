@@ -23,7 +23,7 @@ from jtalk_core import Net, ROOT, SNOW, L_WIN
 ap = argparse.ArgumentParser()
 ap.add_argument("--basin", default=SNOW); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--unit", type=int, default=77); ap.add_argument("--wy", type=int, default=2011)
 ap.add_argument("--nudge-day", default="03-01"); ap.add_argument("--factors", type=float, nargs="*", default=[.7, 1.3]); ap.add_argument("--start-frac", type=float, default=.02)
-ap.add_argument("--obs", action="store_true", help="also draw observed flow"); ap.add_argument("--no-swe", action="store_true"); ap.add_argument("--hide-nudged-states", action="store_true", help="draw the nudged runs on the flow panel only"); ap.add_argument("--shade", action="store_true", help="grey where the hidden state is shut (a change in the cell cannot reach it)"); ap.add_argument("--no-count-start", action="store_true"); ap.add_argument("--ddf", type=float, default=3.0); ap.add_argument("--toy", action="store_true"); a = ap.parse_args()
+ap.add_argument("--no-sign", action="store_true", help="drop the 'cell changes sign' line"); ap.add_argument("--no-hidden", action="store_true", help="two panels: flow and cell state only (no hidden-state panel)"); ap.add_argument("--note", action="store_true", help="write on the hidden-state panel what it does in winter and in melt"); ap.add_argument("--obs", action="store_true", help="also draw observed flow"); ap.add_argument("--no-swe", action="store_true"); ap.add_argument("--hide-nudged-states", action="store_true", help="draw the nudged runs on the flow panel only"); ap.add_argument("--shade", action="store_true", help="grey where the hidden state is shut (a change in the cell cannot reach it)"); ap.add_argument("--no-count-start", action="store_true"); ap.add_argument("--ddf", type=float, default=3.0); ap.add_argument("--toy", action="store_true"); a = ap.parse_args()
 NAMES = {"06623800": "Encampment R., WY", "12178100": "Newhalem Cr., WA", "13235000": "SF Payette R., ID", "09066300": "Middle Cr., CO", "09312600": "White R., UT"}
 net = Net(a.seed, a.basin, a.toy); OUT = (ROOT if not a.toy else Path("toyroot")) / "analysis/nudge"; OUT.mkdir(parents=True, exist_ok=True)
 if a.toy: a.unit = 3; net.y_center = 3.0
@@ -92,7 +92,11 @@ for fac in a.factors: h1, c1 = net.run_windows(e, nudge=(U, steps, fac)); N[fac]
 dqmax = max(np.abs(N[f][0] - r["q0"])[down].max() for f in a.factors); print(f"\nWY{a.wy}: largest change in flow on any day after the nudge: {dqmax:.4f} mm/d (peak flow {r['q0'].max():.1f} mm/d)")
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 plt.rcParams.update({"font.size": 16, "axes.spines.top": False, "axes.spines.right": False}); BLUE, GREEN, ORANGE, RED = "#3b6fb6", "#3f8f5a", "#e08a00", "#c0392b"; LS = {a.factors[0]: "--", a.factors[-1]: ":"}
-fig, ax = plt.subplots(3, 1, figsize=(11, 9.6), sharex=True, gridspec_kw={"height_ratios": [1.25, 1, 1]})
+if a.no_hidden:
+    fig, ax = plt.subplots(2, 1, figsize=(11, 7.0), sharex=True, gridspec_kw={"height_ratios": [1.25, 1]})
+    _spare = plt.figure(); ax = list(ax) + [_spare.add_subplot()]                       # the hidden-state panel is drawn off-figure and discarded
+else:
+    fig, ax = plt.subplots(3, 1, figsize=(11, 9.6), sharex=True, gridspec_kw={"height_ratios": [1.25, 1, 1]})
 if a.obs and net.q_obs is not None: ax[0].plot(d, net.q_obs[e], color="0.75", lw=1.5, label="observed")
 ax[0].plot(d, r["q0"], color="k", lw=2.4, label="as trained")
 for fac in a.factors: ax[0].plot(d[down], N[fac][0][down], LS[fac], color=RED, lw=2, label=f"cell ×{fac:g} on {nd.day} {nd.strftime('%B')}" if fac == a.factors[0] else f"cell ×{fac:g}")
@@ -115,8 +119,16 @@ if a.shade:
     shut = np.abs(r["beta"]) < SHUT; ax[2].fill_between(d, 0, 1, where=shut, transform=ax[2].get_xaxis_transform(), color="0.92", lw=0, zorder=0)
     ax[2].text(.01, .06, "grey: a change in the cell does not show here", transform=ax[2].transAxes, fontsize=12, color="0.35")
 ax[2].axhline(0, color="0.6", lw=.8); ax[2].set_ylabel(f"hidden state\n(what it passes on)")
+if a.note:
+    hh = np.asarray(r["h"]); im = int(np.argmax(np.abs(hh)))
+    box = dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=.85)
+    ax[2].text(.03, .30, "near zero all winter:\nthe stored snow is hidden from the model", transform=ax[2].transAxes, fontsize=12, color="0.25", va="center", bbox=box)
+    ax[2].annotate(f"active in melt, but the ±30% nudge\nchanges flow by at most {dqmax:.3f} mm/d", xy=(d[im], hh[im]), xytext=(.99, .30), textcoords="axes fraction",
+                   ha="right", va="center", fontsize=12, color="0.25", bbox=box, arrowprops=dict(arrowstyle="->", color="0.4", lw=1))
 i_s, i_f = r["starts"][a.start_frac], r["i_flip"]; marks = [(nd, "0.4", "nudge", 1.2)] + ([(d[i_s], GREEN, "hidden state\nstarts to change", 2)] if i_s is not None else []) + ([(d[i_f], ORANGE, "cell changes\nsign", 2)] if i_f is not None else []) + ([(d[r["i_aut"]], ORANGE, "count\nstarts", 2)] if r["i_aut"] is not None and not a.no_count_start else [])
-for x_ in ax:
+if a.no_hidden: marks = [m for m in marks if "hidden" not in m[2]]
+if a.no_sign: marks = [m for m in marks if "sign" not in m[2]]
+for x_ in (ax[:2] if a.no_hidden else ax):
     for when, col, _, lw in marks: x_.axvline(when, color=col, lw=lw * .7, alpha=.8)
 top = ax[0].get_ylim()[1]
 marks_s = sorted(marks, key=lambda m: m[0]); span = (d[-1] - d[0]).days
@@ -124,5 +136,5 @@ for k, (when, col, lab, _) in enumerate(marks_s):
     close = k > 0 and (when - marks_s[k - 1][0]).days < .12 * span                 # two labels close together: lift the later one
     ax[0].text(when, top * (1.17 if close else 1.02), lab, ha="center", va="bottom", fontsize=12, color=col)
 import matplotlib.dates as mdates
-ax[2].xaxis.set_major_locator(mdates.MonthLocator(bymonth=[10, 12, 2, 4, 6, 8])); ax[2].xaxis.set_major_formatter(mdates.DateFormatter("%b"))
-fig.align_ylabels(); fig.tight_layout(rect=(0, 0, 1, .93)); f_ = OUT / f"nb31_unit{U}_{a.basin}_WY{a.wy}.png"; fig.savefig(f_, dpi=220); print("wrote", f_)
+xa = ax[1] if a.no_hidden else ax[2]; xa.xaxis.set_major_locator(mdates.MonthLocator(bymonth=[10, 12, 2, 4, 6, 8])); xa.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+fig.align_ylabels(); fig.tight_layout(rect=(0, 0, 1, .93)); f_ = OUT / f"nb31_unit{U}_{a.basin}_WY{a.wy}{'_2panel' if a.no_hidden else ''}.png"; fig.savefig(f_, dpi=220); print("wrote", f_)
